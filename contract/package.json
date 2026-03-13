@@ -1,0 +1,23 @@
+{
+    "name": "crop-bob-contract",
+    "version": "1.0.0",
+    "scripts": {
+        "build": "asc --config asconfig.json --target crop-bob",
+        "lint": "eslint src",
+        "clean": "rm -rf build/*",
+        "typecheck": "tsc --noEmit"
+    },
+    "dependencies": {
+        "@btc-vision/as-bignum": "latest",
+        "@btc-vision/as-loader": "^0.0.0",
+        "@btc-vision/btc-runtime": "rc"
+    },
+    "devDependencies": {
+        "@btc-vision/assemblyscript": "^0.29.3",
+        "@btc-vision/opnet-transform": "latest",
+        "@eslint/js": "^10.0.1",
+        "eslint": "^10.0.0",
+        "typescript": "^5.0.0",
+        "typescript-eslint": "^8.56.0"
+    }
+}

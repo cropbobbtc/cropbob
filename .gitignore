@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+package-lock.json
+
+# Build artifacts
+build/
+dist/
+*.wasm
+
+# Secrets — NEVER commit
+wallet.key
+mldsa.seed
+.env
+.env.*
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo

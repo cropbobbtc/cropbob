@@ -1,0 +1,38 @@
+{
+    "name": "crop-bob-frontend",
+    "version": "1.0.0",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "vite",
+        "build": "tsc --noEmit && vite build",
+        "preview": "vite preview",
+        "lint": "eslint src",
+        "typecheck": "tsc --noEmit",
+        "install:fresh": "rm -rf node_modules package-lock.json && npx npm-check-updates -u && npm install"
+    },
+    "dependencies": {
+        "react": "^19.0.0",
+        "react-dom": "^19.0.0",
+        "@btc-vision/bitcoin": "rc",
+        "@btc-vision/bip32": "latest",
+        "@btc-vision/ecpair": "latest",
+        "@btc-vision/transaction": "rc",
+        "@btc-vision/walletconnect": "latest",
+        "opnet": "rc"
+    },
+    "devDependencies": {
+        "@types/react": "^19.0.0",
+        "@types/react-dom": "^19.0.0",
+        "@vitejs/plugin-react": "^4.0.0",
+        "typescript": "^5.0.0",
+        "vite": "^6.0.0",
+        "eslint": "^10.0.0",
+        "@eslint/js": "^10.0.1",
+        "typescript-eslint": "^8.56.0",
+        "eslint-plugin-react-refresh": "^0.4.0"
+    },
+    "overrides": {
+        "@noble/hashes": "2.0.1"
+    }
+}
