@@ -138,7 +138,7 @@ export const CROP_BOB_ABI: BitcoinInterfaceAbi = [
         type: BitcoinAbiTypes.Function,
     },
     {
-        name: 'buyAutoWater',
+        name: 'buyDroughtResist',
         inputs: [],
         outputs: [{ name: 'success', type: ABIDataTypes.BOOL }],
         type: BitcoinAbiTypes.Function,
@@ -150,14 +150,8 @@ export const CROP_BOB_ABI: BitcoinInterfaceAbi = [
         type: BitcoinAbiTypes.Function,
     },
     {
-        name: 'buyAutoPlant',
-        inputs: [{ name: 'cropType', type: ABIDataTypes.UINT8 }],
-        outputs: [{ name: 'success', type: ABIDataTypes.BOOL }],
-        type: BitcoinAbiTypes.Function,
-    },
-    {
-        name: 'setAutoPlantCrop',
-        inputs: [{ name: 'cropType', type: ABIDataTypes.UINT8 }],
+        name: 'buyCompostBin',
+        inputs: [],
         outputs: [{ name: 'success', type: ABIDataTypes.BOOL }],
         type: BitcoinAbiTypes.Function,
     },
@@ -315,6 +309,7 @@ export interface PlotState {
     watered: boolean;
     dww: number;
     dead: boolean;
+    fertilized: boolean;
 }
 
 export interface VaultState {
@@ -329,10 +324,9 @@ export interface ChainGameState {
     coins: number;
     earned: number;
     fLvl: number;
-    hasAW: boolean;
+    hasDR: boolean;
     ahLv: number;
-    hasAP: boolean;
-    apCrop: string | null;
+    hasCB: boolean;
     skillPts: number;
     skillPtsBought: number;
     chosenTree: number | null;
@@ -363,13 +357,13 @@ function encodePlot(plot: PlotState): number {
 
 function decodePlot(byte: number): PlotState {
     if (byte === 0) {
-        return { crop: null, growthDay: 0, ready: false, watered: false, dww: 0, dead: false };
+        return { crop: null, growthDay: 0, ready: false, watered: false, dww: 0, dead: false, fertilized: false };
     }
     const cropNibble = (byte >> 4) & 0xf;
     const growNibble = byte & 0xf;
     const cropKey = cropNibble >= 1 && cropNibble <= 12 ? CROP_ORDER[cropNibble - 1] : null;
     const ready = growNibble === 15;
-    return { crop: cropKey ?? null, growthDay: ready ? 99 : growNibble, ready, watered: false, dww: 0, dead: false };
+    return { crop: cropKey ?? null, growthDay: ready ? 99 : growNibble, ready, watered: false, dww: 0, dead: false, fertilized: false };
 }
 
 // ─── SLOT 4 ENCODING ─────────────────────────────────────────────────────────
@@ -448,14 +442,12 @@ export function packState(s: ChainGameState): { slot1: bigint; slot2: bigint; sl
     slot1 |= BigInt(s.coins & 0xffffffffffffffff) << 32n;
     slot1 |= BigInt(s.earned & 0xffffffffffffffff) << 96n;
     slot1 |= BigInt(s.fLvl & 0xff) << 160n;
-    slot1 |= (s.hasAW ? 1n : 0n) << 168n;
+    slot1 |= (s.hasDR ? 1n : 0n) << 168n;
     slot1 |= BigInt(s.ahLv & 0x1f) << 169n;
-    slot1 |= (s.hasAP ? 1n : 0n) << 174n;
+    slot1 |= (s.hasCB ? 1n : 0n) << 174n;
     slot1 |= BigInt(s.skillPts & 0xff) << 175n;
     slot1 |= BigInt(s.skillPtsBought & 0xff) << 183n;
     slot1 |= BigInt(s.chosenTree === null ? 255 : s.chosenTree & 0xff) << 191n;
-    const apIdx = s.apCrop ? CROP_ORDER.indexOf(s.apCrop as typeof CROP_ORDER[number]) : -1;
-    slot1 |= BigInt(apIdx < 0 ? 15 : apIdx) << 199n;
 
     // ── Slot 2: gear + trees (bits 0–63) + plots 32–48 (bits 64–199) ──
     let slot2 = 0n;
@@ -498,15 +490,13 @@ export function unpackState(
     const coins = Number((slot1 >> 32n) & mask64);
     const earned = Number((slot1 >> 96n) & mask64);
     const fLvl = Number((slot1 >> 160n) & mask8);
-    const hasAW = Boolean((slot1 >> 168n) & 1n);
+    const hasDR = Boolean((slot1 >> 168n) & 1n);
     const ahLv = Number((slot1 >> 169n) & mask5);
-    const hasAP = Boolean((slot1 >> 174n) & 1n);
+    const hasCB = Boolean((slot1 >> 174n) & 1n);
     const skillPts = Number((slot1 >> 175n) & mask8);
     const skillPtsBought = Number((slot1 >> 183n) & mask8);
     const chosenTreeRaw = Number((slot1 >> 191n) & mask8);
-    const chosenTree = chosenTreeRaw === 255 ? null : chosenTreeRaw;
-    const apCropIdx = Number((slot1 >> 199n) & mask4);
-    const apCrop = apCropIdx === 15 ? null : (CROP_ORDER[apCropIdx] ?? null);
+    let chosenTree: number | null = chosenTreeRaw === 255 ? null : chosenTreeRaw;
 
     // Slot 2
     let bit = 0n;
@@ -532,22 +522,34 @@ export function unpackState(
         plots.push(decodePlot(Number((slot2 >> bit) & mask8))); bit += 8n;
     }
 
-    // Apply slot5: watered, dead, dww per plot
+    // Apply slot5: watered, dead, dww, fertilized per plot
     for (let i = 0; i < 49; i++) {
         if (i < plots.length) {
-            plots[i].watered = Boolean((slot5 >> BigInt(i)) & 1n);
-            plots[i].dead    = Boolean((slot5 >> BigInt(49 + i)) & 1n);
+            plots[i].watered    = Boolean((slot5 >> BigInt(i)) & 1n);
+            plots[i].dead       = Boolean((slot5 >> BigInt(49 + i)) & 1n);
             const dwwLo = (slot5 >> BigInt(98 + i)) & 1n;
             const dwwHi = (slot5 >> BigInt(147 + i)) & 1n;
-            plots[i].dww = Number(dwwLo | (dwwHi << 1n));
+            plots[i].dww        = Number(dwwLo | (dwwHi << 1n));
+            plots[i].fertilized = Boolean((slot5 >> BigInt(196 + i)) & 1n);
         }
     }
 
     // Slot 4: inventory (simple counts) + vaults
     const { inv, vaults } = unpackSlot4(slot4);
 
+    // Fix: chosenTree bits default to 0 in uninitialized storage, which falsely
+    // maps to tree index 0 (Smoothie Factory). If no tree points have actually
+    // been spent, treat chosenTree as null regardless of the raw value.
+    const treePointsSpent =
+        Object.values(tree1).reduce((s, v) => s + v, 0) +
+        Object.values(tree2).reduce((s, v) => s + v, 0) +
+        Object.values(tree3).reduce((s, v) => s + v, 0);
+    if (chosenTree !== null && treePointsSpent === 0) {
+        chosenTree = null;
+    }
+
     return {
-        day, coins, earned, fLvl, hasAW, ahLv, hasAP, apCrop,
+        day, coins, earned, fLvl, hasDR, ahLv, hasCB,
         skillPts, skillPtsBought, chosenTree, gear, tree1, tree2, tree3,
         plots, inv, vaults,
     };
@@ -1286,9 +1288,9 @@ export async function claimVaultOnChain(
 }
 
 /**
- * Purchase the Auto-Water upgrade.
+ * Purchase Drought Resistance (crops survive 4 days without water instead of 2).
  */
-export async function buyAutoWaterOnChain(
+export async function buyDroughtResistOnChain(
     walletAddress: string,
     addressObj: Address,
     network: Network,
@@ -1297,8 +1299,8 @@ export async function buyAutoWaterOnChain(
     const provider = getProvider(network);
     const contract = getContract(CROP_BOB_CONTRACT_ADDRESS, CROP_BOB_ABI, provider, network, addressObj);
     const sim = await (contract as unknown as {
-        buyAutoWater: () => Promise<SimResult>;
-    }).buyAutoWater();
+        buyDroughtResist: () => Promise<SimResult>;
+    }).buyDroughtResist();
     if (sim.revert) return { success: false, error: `Simulation reverted: ${sim.revert}` };
     if (sim.error)  return { success: false, error: sim.error };
     let result: { transactionId: string };
@@ -1337,50 +1339,19 @@ export async function buyYieldBoostOnChain(
 }
 
 /**
- * Purchase Auto-Plant and set initial crop type.
+ * Purchase Compost Bin (dead crops fertilize plots; next harvest gets +25% yield).
  */
-export async function buyAutoPlantOnChain(
-    cropKey: string,
+export async function buyCompostBinOnChain(
     walletAddress: string,
     addressObj: Address,
     network: Network,
     feeRate = 10,
 ): Promise<SaveResult> {
-    const cropType = CROP_TYPE_INDEX[cropKey];
-    if (!cropType) return { success: false, error: `Unknown crop: ${cropKey}` };
     const provider = getProvider(network);
     const contract = getContract(CROP_BOB_CONTRACT_ADDRESS, CROP_BOB_ABI, provider, network, addressObj);
     const sim = await (contract as unknown as {
-        buyAutoPlant: (cropType: number) => Promise<SimResult>;
-    }).buyAutoPlant(cropType);
-    if (sim.revert) return { success: false, error: `Simulation reverted: ${sim.revert}` };
-    if (sim.error)  return { success: false, error: sim.error };
-    let result: { transactionId: string };
-    try {
-        result = await sim.sendTransaction(buildSendParams(walletAddress, network, feeRate));
-    } catch (e: unknown) {
-        return { success: false, error: friendlyError(e) };
-    }
-    return { success: true, txid: result.transactionId };
-}
-
-/**
- * Change the Auto-Plant crop type (free, requires Auto-Plant purchased).
- */
-export async function setAutoPlantCropOnChain(
-    cropKey: string,
-    walletAddress: string,
-    addressObj: Address,
-    network: Network,
-    feeRate = 10,
-): Promise<SaveResult> {
-    const cropType = CROP_TYPE_INDEX[cropKey];
-    if (!cropType) return { success: false, error: `Unknown crop: ${cropKey}` };
-    const provider = getProvider(network);
-    const contract = getContract(CROP_BOB_CONTRACT_ADDRESS, CROP_BOB_ABI, provider, network, addressObj);
-    const sim = await (contract as unknown as {
-        setAutoPlantCrop: (cropType: number) => Promise<SimResult>;
-    }).setAutoPlantCrop(cropType);
+        buyCompostBin: () => Promise<SimResult>;
+    }).buyCompostBin();
     if (sim.revert) return { success: false, error: `Simulation reverted: ${sim.revert}` };
     if (sim.error)  return { success: false, error: sim.error };
     let result: { transactionId: string };
@@ -1467,7 +1438,7 @@ export async function claimLegacyCoins(
 
     const emptyState: ChainGameState = {
         day: 0, coins: 0, earned: 0, fLvl: 0,
-        hasAW: false, ahLv: 0, hasAP: false, apCrop: null,
+        hasDR: false, ahLv: 0, hasCB: false,
         skillPts: 0, skillPtsBought: 0, chosenTree: null,
         gear: {}, tree1: {}, tree2: {}, tree3: {},
         plots: [], inv: {}, vaults: [],

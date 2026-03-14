@@ -27,10 +27,9 @@ import {
   buyGearOnChain,
   lockVaultOnChain,
   claimVaultOnChain,
-  buyAutoWaterOnChain,
+  buyDroughtResistOnChain,
   buyYieldBoostOnChain,
-  buyAutoPlantOnChain,
-  setAutoPlantCropOnChain,
+  buyCompostBinOnChain,
   CROP_BOB_CONTRACT_ADDRESS,
   BOBGOLD_CONTRACT_ADDRESS,
   CROP_ORDER,
@@ -223,9 +222,9 @@ const TIPS = [
   "Strawberries are rare and valuable!", "Rain auto-waters all crops!", "Click fast for combo harvest bonus!",
   "Auto-Workers save time and coins!", "Sweet Potatoes have great margins.", "Sell when prices spike!",
   "Upgrade farm for more plots!", "Unwatered crops die after 2 days!", "Harvested crops last forever — no spoilage!",
-  "Auto-Plant replants after harvest!", "Bananas are slow but valuable!", "Grapes yield huge amounts!",
+  "Drought Resistance lets crops survive 4 days without water!", "Bananas are slow but valuable!", "Grapes yield huge amounts!",
   "Mangoes are the rarest and most valuable!", "Oranges are a solid mid-tier fruit!",
-  "Yield Boost adds +10% per level, up to +50% more crops per harvest!", "Buy Auto-Water early to protect crops!",
+  "Yield Boost adds +10% per level, up to +50% more crops per harvest!", "Compost Bin gives +25% yield on fertilized plots!",
   "Harvest All and Water All save time — one TX does everything!",
 ];
 // Farm upgrade costs: start at 200, double each time
@@ -234,10 +233,10 @@ const FARM_UPG = [
   { plots: 16, cost: 400, name: "Small Farm" },
   { plots: 25, cost: 800, name: "Medium Farm" },
   { plots: 36, cost: 1600, name: "Large Farm" },
-  { plots: 49, cost: 3200, name: "Grand Farm" },
+  { plots: 48, cost: 3200, name: "Grand Farm" },
 ];
-const AW_COST = 1000;
-const AP_COST = 1500;
+const DR_COST = 1000;
+const CB_COST = 1500;
 // Yield Boost: 5 levels, starts at 500 — +10% harvest yield per level (max +50%)
 const YB_COSTS = [500, 1000, 2000, 4000, 8000];
 
@@ -258,7 +257,7 @@ const GEAR_TIERS = [
 
 function rand(a,b){ return Math.floor(Math.random()*(b-a+1))+a; }
 function mkWeather(){ return WEATHER[rand(0,WEATHER.length-1)]; }
-function mkPlot(){ return {crop:null,growthDay:0,watered:false,ready:false,dww:0,dead:false}; }
+function mkPlot(){ return {crop:null,growthDay:0,watered:false,ready:false,dww:0,dead:false,fertilized:false}; }
 
 const PF = '"Press Start 2P","Courier New",monospace';
 const GF = "https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap";
@@ -284,10 +283,9 @@ export default function CropBob(){
   const [wx,setWx]=useState(mkWeather());
   const [forecast,setForecast]=useState([mkWeather(),mkWeather(),mkWeather()]);
   const [scr,setScr]=useState("farm");
-  const [hasAW,setHasAW]=useState(false);
+  const [hasDR,setHasDR]=useState(false);
   const [ahLv,setAhLv]=useState(0);
-  const [hasAP,setHasAP]=useState(false);
-  const [apCrop,setApCrop]=useState(null);
+  const [hasCB,setHasCB]=useState(false);
   const [notifs,setNotifs]=useState([]);
   const [harvTot,setHarvTot]=useState(0);
   const [harvLog,setHarvLog]=useState({});
@@ -338,7 +336,7 @@ export default function CropBob(){
   const [chainTxid, setChainTxid] = useState(null);
   const [chainError, setChainError] = useState(null);
   const [confirmCountdown, setConfirmCountdown] = useState(60);
-  const [pendingAction, setPendingAction] = useState<'harvest'|'water'|'sleep'|'plant'|'removeDead'|'sell'|'upgFarm'|'buySkillPt'|'spendSkill'|'gear'|'vault'|'autoWater'|'autoHarvest'|'autoPlant'|'autoPlantCrop'|null>(null);
+  const [pendingAction, setPendingAction] = useState<'harvest'|'water'|'sleep'|'plant'|'removeDead'|'sell'|'upgFarm'|'buySkillPt'|'spendSkill'|'gear'|'vault'|'droughtResist'|'autoHarvest'|'compostBin'|null>(null);
 
   // ── Legacy BGOLD migration ──
   const [legacyBalance, setLegacyBalance] = useState<bigint>(0n);
@@ -444,7 +442,7 @@ export default function CropBob(){
 
   // ── Generic TX helper: guards, broadcasts, waits, and notifies ──
   const sendGameTx = useCallback(async (
-    action: 'harvest'|'water'|'sleep'|'plant'|'removeDead'|'sell'|'upgFarm'|'buySkillPt'|'spendSkill'|'gear'|'vault'|'autoWater'|'autoHarvest'|'autoPlant'|'autoPlantCrop'|null,
+    action: 'harvest'|'water'|'sleep'|'plant'|'removeDead'|'sell'|'upgFarm'|'buySkillPt'|'spendSkill'|'gear'|'vault'|'droughtResist'|'autoHarvest'|'compostBin'|null,
     label: string,
     fn: () => Promise<{success: boolean; txid?: string; error?: string}>,
     onSuccess?: () => void,
@@ -577,10 +575,9 @@ export default function CropBob(){
     setOnChainCoins(saved.coins);
     setEarned(saved.earned);
     setFLvl(saved.fLvl);
-    setHasAW(saved.hasAW);
+    setHasDR(saved.hasDR);
     setAhLv(saved.ahLv);
-    setHasAP(saved.hasAP);
-    setApCrop(saved.apCrop);
+    setHasCB(saved.hasCB);
     setSkillPts(saved.skillPts);
     setSkillPtsBought(saved.skillPtsBought);
     setChosenTree(saved.chosenTree);
@@ -1037,7 +1034,7 @@ export default function CropBob(){
     if(!seed){noti("Select a seed in Shop first!");return;}
     if(!isWalletConnected||!walletAddress||!walletAddressObj||!network){noti("Connect wallet!");return;}
     const c=CROPS[seed];
-    // Collect all empty/dead plots (up to 48)
+    // Collect all empty plots (max 48 — fits in a single plantSeeds TX)
     const targets=plots
       .map((p,i)=>({p,i}))
       .filter(({p})=>!p.crop||p.dead)
@@ -1248,19 +1245,7 @@ export default function CropBob(){
     await sendGameTx('upgFarm','🏡 Farm Upgrade',()=>upgradeFarmOnChain(walletAddress, walletAddressObj, network));
   },[fLvl,noti,isWalletConnected,walletAddress,walletAddressObj,network,sendGameTx]);
 
-  // Auto-water (max power once bought)
-  useEffect(()=>{
-    if(!hasAW)return;
-    const iv=setInterval(()=>{
-      setPlots(p=>{let ch=false;const n=p.map(pl=>{
-        if(!pl.crop||pl.dead||pl.watered||pl.ready)return pl;
-        if(Math.random()<0.95){ch=true;return{...pl,watered:true,dww:0};}
-        return pl;
-      });return ch?n:p;});
-    },2000);
-    return()=>clearInterval(iv);
-  },[hasAW]);
-
+  // Rain weather waters all crops visually (actual watering is on-chain via waterAll)
   useEffect(()=>{if(wx.rain)setPlots(p=>p.map(pl=>pl.crop&&!pl.watered&&!pl.ready&&!pl.dead?{...pl,watered:true,dww:0}:pl));},[wx]);
 
   const gs=Math.ceil(Math.sqrt(plots.length));
@@ -1605,7 +1590,7 @@ export default function CropBob(){
                   const prog=cr&&!pl.dead?Math.min(pl.growthDay/cr.growthDays,1):0;
                   const si=cr&&!pl.dead?Math.min(Math.floor(prog*(cr.stages.length-1)),cr.stages.length-1):0;
                   let bg="#1A1508";
-                  if(pl.dead)bg="#2A0C0C"; else if(pl.crop&&pl.watered)bg="#0F1A0C"; else if(pl.ready)bg="#0F2A12";
+                  if(pl.dead)bg="#2A0C0C"; else if(pl.crop&&pl.watered)bg="#0F1A0C"; else if(pl.ready)bg="#0F2A12"; else if(pl.fertilized&&!pl.crop)bg="#0A1A08";
                   const dw=pl.crop&&!pl.dead&&!pl.ready&&!pl.watered&&pl.dww>=1;
                   return(<div key={i} className="plot-tile" style={{
                     background:bg,
@@ -1626,6 +1611,9 @@ export default function CropBob(){
                       {pl.watered&&!pl.ready&&<span style={{position:"absolute",top:1,right:2,fontSize:7}}>{"\u{1F4A7}"}</span>}
                       {dw&&<span style={{position:"absolute",top:0,left:1,fontSize:6,animation:"shake .5s infinite"}}>{"\u{1F525}"}</span>}
                       {pl.ready&&<span style={{position:"absolute",top:0,right:1,fontSize:6,color:T.gold}}>{"\u2728"}</span>}
+                    </>:pl.fertilized?<>
+                      <span style={{fontSize:10,color:"#4ADE80",opacity:.7}}>+</span>
+                      <span style={{position:"absolute",top:0,right:1,fontSize:6}}>{"\u267B\uFE0F"}</span>
                     </>:<span style={{fontSize:10,color:"#2A334A",opacity:.5}}>+</span>}
                   </div>);
                 })}
@@ -1642,9 +1630,9 @@ export default function CropBob(){
               {/* Workers */}
               <div style={{...pn,padding:8}}>
                 <div style={{fontSize:7,color:T.muted,marginBottom:4}}>Workers</div>
-                <div style={{fontSize:6,color:hasAW?T.green:"#5A6478",marginBottom:2}}>{"\u{1F4A7}"} Water: {hasAW?"ACTIVE":"—"}</div>
+                <div style={{fontSize:6,color:hasDR?T.green:"#5A6478",marginBottom:2}}>{"\u{1F4A7}"} Drought Resist: {hasDR?"4 days":"2 days"}</div>
                 <div style={{fontSize:6,color:ahLv>0?T.green:"#5A6478",marginBottom:2}}>{"\u{1F33E}"} Yield Boost: {ahLv>0?"Lv"+ahLv+" (+"+Math.min(ahLv*10,50)+"%)":"—"}</div>
-                <div style={{fontSize:6,color:hasAP?T.green:"#5A6478"}}>{"\u{1F331}"} Plant: {hasAP?(apCrop?CROPS[apCrop].emoji:"choose"):"—"}</div>
+                <div style={{fontSize:6,color:hasCB?T.green:"#5A6478"}}>{"\u267B\uFE0F"} Compost Bin: {hasCB?"ACTIVE":"—"}</div>
               </div>
               {/* Quick actions */}
               <div style={{...pn,padding:8}}>
@@ -1722,7 +1710,7 @@ export default function CropBob(){
             <span>{plots.length} plots</span>
             <span>Day {day}</span>
             <span>{wx.icon} {wx.name}</span>
-            {hasAP&&apCrop&&<span style={{color:"#FB923C"}}>Auto: {CROPS[apCrop].emoji}</span>}
+            {hasCB&&plots.some(p=>p.fertilized)&&<span style={{color:"#4ADE80"}}>{"\u267B\uFE0F"} {plots.filter(p=>p.fertilized).length} fertilized</span>}
             {isWalletConnected&&<span style={{color:bgPending?'#FACC15':T.cyan}}>
               BGOLD: {bgBalance.toString()}{bgPending?' ⏳':''}
             </span>}
@@ -2444,19 +2432,19 @@ export default function CropBob(){
               :<div style={{fontSize:7,color:T.green}}>{"\u{1F3C6}"} MAX!</div>}
             </div>
 
-            {/* Auto-Water */}
+            {/* Drought Resistance */}
             <div style={{...pn,padding:12}}>
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
-                <div style={{fontSize:8,color:T.text}}>{"\u{1F4A7}"} Auto-Water</div>
-                {hasAW&&<div style={{fontSize:6,color:T.green}}>{"\u2714"} ACTIVE</div>}
+                <div style={{fontSize:8,color:T.text}}>{"\u{1F4A7}"} Drought Resistance</div>
+                {hasDR&&<div style={{fontSize:6,color:T.green}}>{"\u2714"} ACTIVE</div>}
               </div>
               <div style={{fontSize:6,color:"#5A6478",marginBottom:8}}>
-                {hasAW?"Auto-waters all crops. Prevents drought.":"One-time purchase. Auto-water ALL crops."}
+                {hasDR?"Crops survive 4 days without water (instead of 2).":"One-time purchase. Crops survive 4 days without water."}
               </div>
-              {!hasAW?(()=>{const c=applyDiscount(AW_COST);return <Btn cls={coins>=c?"blue":"dark"} style={{fontSize:7,width:"100%"}} onClick={async ()=>{
+              {!hasDR?(()=>{const c=applyDiscount(DR_COST);return <Btn cls={coins>=c?"blue":"dark"} style={{fontSize:7,width:"100%"}} onClick={async ()=>{
                 if(!isWalletConnected||!walletAddress||!walletAddressObj||!network){noti("Connect wallet!");return;}
-                await sendGameTx('autoWater','💧 Buy Auto-Water',()=>buyAutoWaterOnChain(walletAddress, walletAddressObj, network));
-              }}>Hire ({c}g{tree3Mods.discount>0?" \u2193":""})</Btn>;})()
+                await sendGameTx('droughtResist','\u{1F4A7} Buy Drought Resistance',()=>buyDroughtResistOnChain(walletAddress, walletAddressObj, network));
+              }}>Buy ({c}g{tree3Mods.discount>0?" \u2193":""})</Btn>;})()
               :<div style={{fontSize:7,color:T.green}}>{"\u2705"} OWNED</div>}
             </div>
 
@@ -2482,38 +2470,19 @@ export default function CropBob(){
               :<div style={{fontSize:7,color:T.green}}>{"\u{1F3C6}"} MAX — +50% yield!</div>}
             </div>
 
-            {/* Auto-Plant */}
+            {/* Compost Bin */}
             <div style={{...pn,padding:12}}>
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
-                <div style={{fontSize:8,color:T.text}}>{"\u{1F331}"} Auto-Plant</div>
-                {hasAP&&<div style={{fontSize:6,color:T.green}}>{"\u2714"} ACTIVE</div>}
+                <div style={{fontSize:8,color:T.text}}>{"\u267B\uFE0F"} Compost Bin</div>
+                {hasCB&&<div style={{fontSize:6,color:T.green}}>{"\u2714"} ACTIVE</div>}
               </div>
-              <div style={{fontSize:6,color:"#5A6478",marginBottom:4}}>
-                {hasAP?"Replants after harvest. Seed cost auto-deducted.":"Auto-replant after harvest. Pick any crop!"}
+              <div style={{fontSize:6,color:"#5A6478",marginBottom:8}}>
+                {hasCB?"Dead crops fertilize plots. Next harvest gets +25% yield.":"One-time purchase. Dead crops become fertilizer (+25% yield)."}
               </div>
-              <div style={{marginBottom:8}}>
-                <div style={{fontSize:6,color:T.muted,marginBottom:4}}>{hasAP?"Active crop:":"Pick a crop to plant:"}</div>
-                <div style={{display:"flex",flexWrap:"wrap",gap:3}}>
-                  {Object.entries(CROPS).map(([k,c])=>(
-                    <div key={k} onClick={async ()=>{
-                      if(hasAP){
-                        if(!isWalletConnected||!walletAddress||!walletAddressObj||!network){noti("Connect wallet!");return;}
-                        await sendGameTx('autoPlantCrop','\u{1F331} Set Auto-Plant Crop',()=>setAutoPlantCropOnChain(k,walletAddress,walletAddressObj,network));
-                      } else {
-                        setApCrop(k);noti("Auto-plant pre-select: "+c.emoji+" "+c.name);
-                      }
-                    }}
-                      style={{fontSize:10,cursor:"pointer",padding:2,border:`1px solid ${apCrop===k?T.gold:T.border}`,background:apCrop===k?"#2A1D08":T.panel2,
-                      }} title={c.name+" ("+c.seedCost+"g)"}>{c.emoji}</div>
-                  ))}
-                </div>
-                {apCrop&&<div style={{fontSize:6,color:"#FB923C",marginTop:4}}>{hasAP?"Auto:":"Will plant:"} {CROPS[apCrop].emoji} {CROPS[apCrop].name} ({CROPS[apCrop].seedCost}g/seed)</div>}
-              </div>
-              {!hasAP?(()=>{const c=applyDiscount(AP_COST);return <Btn cls={apCrop&&coins>=c?"orange":"dark"} style={{fontSize:7,width:"100%"}} onClick={async ()=>{
+              {!hasCB?(()=>{const c=applyDiscount(CB_COST);return <Btn cls={coins>=c?"orange":"dark"} style={{fontSize:7,width:"100%"}} onClick={async ()=>{
                 if(!isWalletConnected||!walletAddress||!walletAddressObj||!network){noti("Connect wallet!");return;}
-                if(!apCrop){noti("Pick a crop above first!");return;}
-                await sendGameTx('autoPlant','\u{1F331} Buy Auto-Plant',()=>buyAutoPlantOnChain(apCrop,walletAddress,walletAddressObj,network));
-              }}>Hire ({c}g{tree3Mods.discount>0?" \u2193":""})</Btn>;})()
+                await sendGameTx('compostBin','\u267B\uFE0F Buy Compost Bin',()=>buyCompostBinOnChain(walletAddress,walletAddressObj,network));
+              }}>Buy ({c}g{tree3Mods.discount>0?" \u2193":""})</Btn>;})()
               :<div style={{fontSize:7,color:T.green}}>{"\u2705"} OWNED</div>}
             </div>
 

@@ -174,9 +174,9 @@ export type ClaimVault = CallResult<
 >;
 
 /**
- * @description Represents the result of the buyAutoWater function call.
+ * @description Represents the result of the buyDroughtResist function call.
  */
-export type BuyAutoWater = CallResult<
+export type BuyDroughtResist = CallResult<
     {
         success: boolean;
     },
@@ -194,19 +194,9 @@ export type BuyYieldBoost = CallResult<
 >;
 
 /**
- * @description Represents the result of the buyAutoPlant function call.
+ * @description Represents the result of the buyCompostBin function call.
  */
-export type BuyAutoPlant = CallResult<
-    {
-        success: boolean;
-    },
-    OPNetEvent<never>[]
->;
-
-/**
- * @description Represents the result of the setAutoPlantCrop function call.
- */
-export type SetAutoPlantCrop = CallResult<
+export type BuyCompostBin = CallResult<
     {
         success: boolean;
     },
@@ -253,10 +243,9 @@ export interface ICropBobGame extends IOP_NETContract {
     buyGear(slotIdx: number, tierIdx: number): Promise<BuyGear>;
     lockVault(vaultIdx: number): Promise<LockVault>;
     claimVault(vaultIdx: number): Promise<ClaimVault>;
-    buyAutoWater(): Promise<BuyAutoWater>;
+    buyDroughtResist(): Promise<BuyDroughtResist>;
     buyYieldBoost(): Promise<BuyYieldBoost>;
-    buyAutoPlant(cropType: number): Promise<BuyAutoPlant>;
-    setAutoPlantCrop(cropType: number): Promise<SetAutoPlantCrop>;
+    buyCompostBin(): Promise<BuyCompostBin>;
     withdrawGold(amount: bigint): Promise<WithdrawGold>;
     depositGold(amount: bigint): Promise<DepositGold>;
 }

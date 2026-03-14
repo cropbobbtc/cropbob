@@ -44,16 +44,17 @@ const CROP_BASE_PRICE: u64[] = [0, 12, 14, 18, 20, 22, 28, 5, 6, 7, 8, 10, 15];
 
 // Days without water before crop dies
 const DROUGHT_DAYS: u8 = 2;
+const DROUGHT_DAYS_UPGRADED: u8 = 4;
 
 // Max plots per farm level [fLvl 0..4] — must match frontend FARM_UPG
-const FARM_PLOT_COUNTS: u32[] = [9, 16, 25, 36, 49];
+const FARM_PLOT_COUNTS: u32[] = [9, 16, 25, 36, 48];
 
 // Farm upgrade costs per level [0=start(free), 1, 2, 3, 4]
 const FARM_UPG_COSTS: u64[] = [0, 400, 800, 1600, 3200];
 
-// Auto-worker costs
-const AW_COST: u64 = 1000; // Auto-Water
-const AP_COST: u64 = 1500; // Auto-Plant
+// Upgrade costs
+const DR_COST: u64 = 1000; // Drought Resistance
+const CB_COST: u64 = 1500; // Compost Bin
 // Yield Boost per level [lvl 0..4]: costs to BUY the next level
 // Each level adds +10% yield (additive), max +50% at level 5
 const YB_COSTS: u64[] = [500, 1000, 2000, 4000, 8000];
@@ -84,11 +85,12 @@ const VAULT_CD: u32 = 7;
 const TREE_MAX_RANKS_01: u8[] = [1, 1, 1, 1, 1, 3, 3, 3, 3, 1];
 const TREE_MAX_RANKS_2:  u8[] = [1, 1, 1, 3, 3, 1];
 
-// Slot5 bit layout (49 plots max, 196 bits used):
+// Slot5 bit layout (49 plots max, 245 bits used):
 //   bits   0–48:  watered flags (1 bit per plot)
 //   bits  49–97:  dead flags (1 bit per plot)
 //   bits  98–146: dww_lo (bit 0 of days-without-water per plot)
 //   bits 147–195: dww_hi (bit 1 of days-without-water per plot)
+//   bits 196–244: fertilized flags (1 bit per plot) — set by removeDead if hasCB; cleared by harvestAll
 
 /**
  * CropBobGame — on-chain save system for Crop Bob.
@@ -367,6 +369,37 @@ export class CropBobGame extends OP_NET {
             slot5.hi2 = (slot5.hi2 & ~(u64(1) << s)) | (hiVal << s);
         }
 
+        return slot5;
+    }
+
+    // ─── Slot5 fertilized accessors ────────────────────────────────────────────
+
+    /**
+     * Get the fertilized flag for plot i.
+     * Fertilized plots grant +25% yield on the next harvest.
+     * @param slot5 - slot5 u256
+     * @param i - plot index (0-48)
+     * @returns true if plot is fertilized
+     */
+    private getFertilized(slot5: u256, i: u32): bool {
+        const s: u64 = u64(4) + u64(i);
+        return bool((slot5.hi2 >> s) & 1);
+    }
+
+    /**
+     * Set the fertilized flag for plot i (modifies slot5 in-place, returns slot5).
+     * @param slot5 - slot5 u256 reference
+     * @param i - plot index (0-48)
+     * @param v - new fertilized value
+     * @returns slot5 (same reference)
+     */
+    private setFertilized(slot5: u256, i: u32, v: bool): u256 {
+        const s: u64 = u64(4) + u64(i);
+        if (v) {
+            slot5.hi2 |= (u64(1) << s);
+        } else {
+            slot5.hi2 &= ~(u64(1) << s);
+        }
         return slot5;
     }
 
@@ -830,6 +863,8 @@ export class CropBobGame extends OP_NET {
         const plotCount: u32 = FARM_PLOT_COUNTS[fLvl < maxFLvl ? fLvl : maxFLvl];
         // Yield Boost level (slot1 hi1 bits 41-45 = global bits 169-173)
         const ybl: u32 = u32((slot1.hi1 >> 41) & u64(0x1f));
+        // Read hasCB flag (bit 174 = hi1 bit 46) for Compost Bin fertilized bonus
+        const hasCB: bool = bool((slot1.hi1 >> 46) & u64(1));
         let harvested: bool = false;
 
         for (let i: u32 = 0; i < plotCount; i++) {
@@ -838,12 +873,13 @@ export class CropBobGame extends OP_NET {
             const growthStep: u8 = plotByte & u8(0x0f);
 
             if (cropType > 0 && growthStep == 15) {
-                // Crop is ready — harvest it with Yield Boost applied
-                // ybl levels: +10% per level (additive), so multiplier = (10 + ybl) / 10
-                // E.g. ybl=0 → 1×, ybl=1 → 1.1×, ybl=5 → 1.5×
+                // Crop is ready — harvest it
                 const cropInvIdx: u32 = u32(cropType) - 1;
                 const baseYield: u32 = u32(CROP_YIELD[cropType]);
-                const boostedYield: u32 = (baseYield * (10 + ybl)) / 10;
+                // Apply Compost Bin fertilizer bonus (+25%) if plot is fertilized
+                const fertMult: u32 = (hasCB && this.getFertilized(slot5, i)) ? 5 : 4;
+                // Combined: baseYield * fertMult/4 * (10 + ybl)/10
+                const boostedYield: u32 = (baseYield * fertMult * (10 + ybl)) / 40;
                 const cur: u8 = this.getInvCount(slot4, cropInvIdx);
                 const sum: u32 = u32(cur) + boostedYield;
                 const newCount: u8 = u8(sum > 127 ? 127 : sum);
@@ -854,6 +890,7 @@ export class CropBobGame extends OP_NET {
                 slot5 = this.setWatered(slot5, i, false);
                 slot5 = this.setDead(slot5, i, false);
                 slot5 = this.setDww(slot5, i, 0);
+                slot5 = this.setFertilized(slot5, i, false);
                 harvested = true;
             }
         }
@@ -895,13 +932,17 @@ export class CropBobGame extends OP_NET {
         const maxFLvl: u32 = u32(FARM_PLOT_COUNTS.length - 1);
         const plotCount: u32 = FARM_PLOT_COUNTS[fLvl < maxFLvl ? fLvl : maxFLvl];
 
+        // Read hasDR flag (bit 168 = hi1 bit 40) for Drought Resistance
+        const hasDR: bool = bool((slot1.hi1 >> 40) & u64(1));
+        const droughtThreshold: u8 = hasDR ? DROUGHT_DAYS_UPGRADED : DROUGHT_DAYS;
+
         for (let i: u32 = 0; i < plotCount; i++) {
             const plotByte: u8 = this.getPlot(slot2, slot3, i);
             const cropType: u8 = (plotByte >> 4) & u8(0x0f);
             let growthStep: u8 = plotByte & u8(0x0f);
 
             if (cropType == 0) {
-                // Empty plot — clear any stale bits
+                // Empty plot — clear any stale bits (preserve fertilized)
                 slot5 = this.setWatered(slot5, i, false);
                 slot5 = this.setDead(slot5, i, false);
                 slot5 = this.setDww(slot5, i, 0);
@@ -945,7 +986,7 @@ export class CropBobGame extends OP_NET {
                 slot5 = this.setWatered(slot5, i, false);
             } else {
                 const newDww: u8 = u8(u32(this.getDww(slot5, i)) + 1);
-                if (newDww >= DROUGHT_DAYS) {
+                if (newDww >= droughtThreshold) {
                     slot5 = this.setDead(slot5, i, true);
                 } else {
                     slot5 = this.setDww(slot5, i, newDww);
@@ -955,12 +996,26 @@ export class CropBobGame extends OP_NET {
         }
 
         // Increment day (bits 0–31 of slot1.lo1)
-        const newDay: u64 = (slot1.lo1 & u64(0xffffffff)) + 1;
+        const currentDay: u64 = slot1.lo1 & u64(0xffffffff);
+        const newDay: u64 = currentDay + 1;
+
+        // First join (day 0→1): initialize chosenTree bits to 255 (null sentinel).
+        // Bits 191-198: hi1 bit 63 = bit 0, hi2 bits 0-6 = bits 1-7.
+        // Without this, uninitialized zeros read as tree index 0 (Smoothie Factory).
+        let newHi1: u64 = slot1.hi1;
+        let newHi2: u64 = slot1.hi2;
+        if (currentDay == 0) {
+            // Set bit 63 of hi1 (bit 0 of chosenTree = 1)
+            newHi1 = newHi1 | (u64(1) << 63);
+            // Set bits 0-6 of hi2 (bits 1-7 of chosenTree = 0x7f)
+            newHi2 = newHi2 | u64(0x7f);
+        }
+
         slot1 = new u256(
             (slot1.lo1 & ~u64(0xffffffff)) | (newDay & u64(0xffffffff)),
             slot1.lo2,
-            slot1.hi1,
-            slot1.hi2,
+            newHi1,
+            newHi2,
         );
 
         this.slot1Map.set(caller, slot1);
@@ -1180,6 +1235,7 @@ export class CropBobGame extends OP_NET {
 
         const plotIndex: u8 = calldata.readU8();
         const caller: Address = Blockchain.tx.sender;
+        const slot1: u256 = this.slot1Map.get(caller);
         let slot2: u256 = this.slot2Map.get(caller);
         let slot3: u256 = this.slot3Map.get(caller);
         let slot5: u256 = this.slot5Map.get(caller);
@@ -1194,6 +1250,12 @@ export class CropBobGame extends OP_NET {
         slot5 = this.setWatered(slot5, u32(plotIndex), false);
         slot5 = this.setDead(slot5, u32(plotIndex), false);
         slot5 = this.setDww(slot5, u32(plotIndex), 0);
+
+        // Compost Bin: if owned, fertilize this plot for the next crop
+        const hasCB: bool = bool((slot1.hi1 >> 46) & u64(1));
+        if (hasCB) {
+            slot5 = this.setFertilized(slot5, u32(plotIndex), true);
+        }
 
         this.slot2Map.set(caller, slot2);
         this.slot3Map.set(caller, slot3);
@@ -1627,14 +1689,15 @@ export class CropBobGame extends OP_NET {
     }
 
     /**
-     * Purchase the Auto-Water upgrade.
-     * Deducts the (discounted) cost and sets hasAW=true.
+     * Purchase the Drought Resistance upgrade.
+     * Deducts the (discounted) cost and sets hasDR=true.
+     * Crops survive 4 days without water instead of 2.
      *
      * @returns success (bool)
      */
     @method()
     @returns({ name: 'success', type: ABIDataTypes.BOOL })
-    public buyAutoWater(calldata: Calldata): BytesWriter {
+    public buyDroughtResist(calldata: Calldata): BytesWriter {
         if (!Blockchain.tx.sender.equals(Blockchain.tx.origin)) {
             throw new Revert('Direct calls only');
         }
@@ -1643,18 +1706,18 @@ export class CropBobGame extends OP_NET {
         let slot1: u256 = this.slot1Map.get(caller);
         const slot2: u256 = this.slot2Map.get(caller);
 
-        // Check hasAW (bit 168 = hi1 bit 40)
-        const hasAW: bool = bool((slot1.hi1 >> 40) & u64(1));
-        if (hasAW) throw new Revert('Auto-Water already purchased');
+        // Check hasDR (bit 168 = hi1 bit 40)
+        const hasDR: bool = bool((slot1.hi1 >> 40) & u64(1));
+        if (hasDR) throw new Revert('Drought Resistance already purchased');
 
         const discMille: u32 = this.getDiscountMille(slot2);
-        const cost: u64 = this.applyDiscount(AW_COST, discMille);
+        const cost: u64 = this.applyDiscount(DR_COST, discMille);
 
         const coins: u64 = this.getCoins(slot1);
         if (coins < cost) throw new Revert('Insufficient coins');
         slot1 = this.setCoins(slot1, coins - cost);
 
-        // Set hasAW bit (hi1 bit 40)
+        // Set hasDR bit (hi1 bit 40)
         slot1 = new u256(slot1.lo1, slot1.lo2, slot1.hi1 | (u64(1) << 40), slot1.hi2);
 
         this.slot1Map.set(caller, slot1);
@@ -1707,78 +1770,36 @@ export class CropBobGame extends OP_NET {
     }
 
     /**
-     * Purchase the Auto-Plant upgrade and set the initial crop type.
-     * Deducts the (discounted) cost, sets hasAP=true and apCrop.
+     * Purchase the Compost Bin upgrade.
+     * Deducts the (discounted) cost and sets hasCB=true.
+     * Dead crops become fertilizer: next harvest on that plot gets +25% yield.
      *
-     * @param calldata — cropType (u8: 1-12, the crop to auto-plant)
      * @returns success (bool)
      */
-    @method({ name: 'cropType', type: ABIDataTypes.UINT8 })
+    @method()
     @returns({ name: 'success', type: ABIDataTypes.BOOL })
-    public buyAutoPlant(calldata: Calldata): BytesWriter {
+    public buyCompostBin(calldata: Calldata): BytesWriter {
         if (!Blockchain.tx.sender.equals(Blockchain.tx.origin)) {
             throw new Revert('Direct calls only');
         }
-
-        const cropType: u8 = calldata.readU8();
-        if (cropType < 1 || cropType > 12) throw new Revert('Invalid crop type');
 
         const caller: Address = Blockchain.tx.sender;
         let slot1: u256 = this.slot1Map.get(caller);
         const slot2: u256 = this.slot2Map.get(caller);
 
-        // Check hasAP (bit 174 = hi1 bit 46)
-        const hasAP: bool = bool((slot1.hi1 >> 46) & u64(1));
-        if (hasAP) throw new Revert('Auto-Plant already purchased');
+        // Check hasCB (bit 174 = hi1 bit 46)
+        const hasCB: bool = bool((slot1.hi1 >> 46) & u64(1));
+        if (hasCB) throw new Revert('Compost Bin already purchased');
 
         const discMille: u32 = this.getDiscountMille(slot2);
-        const cost: u64 = this.applyDiscount(AP_COST, discMille);
+        const cost: u64 = this.applyDiscount(CB_COST, discMille);
 
         const coins: u64 = this.getCoins(slot1);
         if (coins < cost) throw new Revert('Insufficient coins');
         slot1 = this.setCoins(slot1, coins - cost);
 
-        // Set hasAP bit (hi1 bit 46) and apCrop (bits 199-202 = hi2 bits 7-10)
-        // apCrop stores cropType-1 (0-11) since 15=null; cropType 1-12 → apCropIdx 0-11
-        const apCropIdx: u64 = u64(cropType) - 1;
-        const newHi1: u64 = slot1.hi1 | (u64(1) << 46);
-        // bits 199-202: hi2 bits 7-10 (199 - 192 = 7)
-        const newHi2: u64 = (slot1.hi2 & ~(u64(0xf) << 7)) | (apCropIdx << 7);
-        slot1 = new u256(slot1.lo1, slot1.lo2, newHi1, newHi2);
-
-        this.slot1Map.set(caller, slot1);
-
-        const writer = new BytesWriter(1);
-        writer.writeBoolean(true);
-        return writer;
-    }
-
-    /**
-     * Change the Auto-Plant crop type (free, requires hasAP=true).
-     *
-     * @param calldata — cropType (u8: 1-12)
-     * @returns success (bool)
-     */
-    @method({ name: 'cropType', type: ABIDataTypes.UINT8 })
-    @returns({ name: 'success', type: ABIDataTypes.BOOL })
-    public setAutoPlantCrop(calldata: Calldata): BytesWriter {
-        if (!Blockchain.tx.sender.equals(Blockchain.tx.origin)) {
-            throw new Revert('Direct calls only');
-        }
-
-        const cropType: u8 = calldata.readU8();
-        if (cropType < 1 || cropType > 12) throw new Revert('Invalid crop type');
-
-        const caller: Address = Blockchain.tx.sender;
-        let slot1: u256 = this.slot1Map.get(caller);
-
-        // Check hasAP (bit 174 = hi1 bit 46)
-        const hasAP: bool = bool((slot1.hi1 >> 46) & u64(1));
-        if (!hasAP) throw new Revert('Auto-Plant not purchased');
-
-        const apCropIdx: u64 = u64(cropType) - 1;
-        const newHi2: u64 = (slot1.hi2 & ~(u64(0xf) << 7)) | (apCropIdx << 7);
-        slot1 = new u256(slot1.lo1, slot1.lo2, slot1.hi1, newHi2);
+        // Set hasCB bit (hi1 bit 46)
+        slot1 = new u256(slot1.lo1, slot1.lo2, slot1.hi1 | (u64(1) << 46), slot1.hi2);
 
         this.slot1Map.set(caller, slot1);
 

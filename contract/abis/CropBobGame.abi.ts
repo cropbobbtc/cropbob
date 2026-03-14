@@ -125,7 +125,7 @@ export const CropBobGameAbi = [
         type: BitcoinAbiTypes.Function,
     },
     {
-        name: 'buyAutoWater',
+        name: 'buyDroughtResist',
         inputs: [],
         outputs: [{ name: 'success', type: ABIDataTypes.BOOL }],
         type: BitcoinAbiTypes.Function,
@@ -137,14 +137,8 @@ export const CropBobGameAbi = [
         type: BitcoinAbiTypes.Function,
     },
     {
-        name: 'buyAutoPlant',
-        inputs: [{ name: 'cropType', type: ABIDataTypes.UINT8 }],
-        outputs: [{ name: 'success', type: ABIDataTypes.BOOL }],
-        type: BitcoinAbiTypes.Function,
-    },
-    {
-        name: 'setAutoPlantCrop',
-        inputs: [{ name: 'cropType', type: ABIDataTypes.UINT8 }],
+        name: 'buyCompostBin',
+        inputs: [],
         outputs: [{ name: 'success', type: ABIDataTypes.BOOL }],
         type: BitcoinAbiTypes.Function,
     },

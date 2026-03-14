@@ -316,7 +316,7 @@
             ]
         },
         {
-            "name": "buyAutoWater",
+            "name": "buyDroughtResist",
             "type": "Function",
             "payable": false,
             "onlyOwner": false,
@@ -342,34 +342,11 @@
             ]
         },
         {
-            "name": "buyAutoPlant",
+            "name": "buyCompostBin",
             "type": "Function",
             "payable": false,
             "onlyOwner": false,
-            "inputs": [
-                {
-                    "name": "cropType",
-                    "type": "UINT8"
-                }
-            ],
-            "outputs": [
-                {
-                    "name": "success",
-                    "type": "BOOL"
-                }
-            ]
-        },
-        {
-            "name": "setAutoPlantCrop",
-            "type": "Function",
-            "payable": false,
-            "onlyOwner": false,
-            "inputs": [
-                {
-                    "name": "cropType",
-                    "type": "UINT8"
-                }
-            ],
+            "inputs": [],
             "outputs": [
                 {
                     "name": "success",
