@@ -24,7 +24,7 @@ Crop Bob runs on a **day-based turn system**:
 4. **Harvest** when crops are fully grown
 5. **Sell** harvested crops for gold coins
 
-Each "day" is an on-chain transaction. Sleeping processes growth for all plots: watered crops advance one growth step, unwatered crops accumulate drought days. After **2 days without water**, a crop dies.
+Each "day" is an on-chain transaction. Sleeping processes growth for all plots: watered crops advance one growth step, unwatered crops accumulate drought days. After **2 days without water**, a crop dies (or **4 days** with Drought Resistance).
 
 ### Crops
 
@@ -56,7 +56,7 @@ There are **12 crops** split into two categories:
 
 ### Farm Upgrades
 
-Your farm starts with **9 plots** and can be expanded up to **49 plots** across 5 levels:
+Your farm starts with **9 plots** and can be expanded up to **48 plots** across 5 levels:
 
 | Level | Name | Plots | Cost |
 |:-----:|------|:-----:|:----:|
@@ -64,7 +64,7 @@ Your farm starts with **9 plots** and can be expanded up to **49 plots** across 
 | 2 | Small Farm | 16 | 400g |
 | 3 | Medium Farm | 25 | 800g |
 | 4 | Large Farm | 36 | 1,600g |
-| 5 | Grand Farm | 49 | 3,200g |
+| 5 | Grand Farm | 48 | 3,200g |
 
 ### Plant All
 
@@ -73,18 +73,19 @@ Select a seed in the Shop, then hit **Plant All** on the Farm screen to fill eve
 ### Watering & Drought
 
 - **Water All** sends one TX that waters every growing crop
-- Crops that go **2 days without water** die and must be removed
+- Crops that go **2 days without water** die and must be removed (4 days with Drought Resistance)
 - Dead crops occupy the plot until you clear them
+- With **Compost Bin**, clearing dead crops fertilizes the plot for a +25% yield bonus on the next harvest
 
 ---
 
-## Automation
+## Upgrades
 
-### Auto-Water (1,000g)
-Automatically waters all crops when you sleep — no more dead crops from forgetting.
+### Drought Resistance (1,000g)
+Crops survive **4 days** without water instead of the normal 2. Protects against forgotten watering and bad luck streaks.
 
-### Auto-Plant (1,500g)
-Automatically replants your chosen crop on empty plots after harvest. Set your preferred crop and let it run.
+### Compost Bin (1,500g)
+Dead crops fertilize their plot when removed. The next crop harvested from a fertilized plot gets a **+25% yield bonus**. The fertilized state persists through planting and only clears after harvest.
 
 ### Yield Boost (5 levels)
 Each level adds **+10% harvest yield** (up to +50% at max). Costs escalate: 500g / 1,000g / 2,000g / 4,000g / 8,000g.
@@ -227,18 +228,18 @@ Both contracts are deployed on **OPNet Testnet**:
 
 | Contract | Address |
 |----------|---------|
-| CropBobGame | `opt1sqpq755stl44qg5fsf5tvjtuzseh8fd0whggw3dwu` |
-| BobGold (OP-20) | `opt1sqrleelrdhglpm85dthmrfce998mpmydm2yefxqs9` |
+| CropBobGame | `opt1sqq5lftknnegtmau4g6wqrdyhelnuyj3s8gd3tcxr` |
+| BobGold (OP-20) | `opt1sqzz93s466grl0vmlcy2gz6rn3jc6nll8dqy3c0yn` |
 
 ### On-Chain Storage Layout
 
 All player state is packed into **5 u256 slots** for gas efficiency:
 
-- **Slot 1** — Day counter, coin balance, earned total, farm level, auto-worker flags, yield boost, skill points
-- **Slot 2** — Gear tiers (6 slots), skill tree ranks (3 trees), plots 32-48
+- **Slot 1** — Day counter, coin balance, earned total, farm level, upgrade flags (Drought Resistance, Compost Bin), yield boost, skill points
+- **Slot 2** — Gear tiers (6 slots), skill tree ranks (3 trees), plots 32-47
 - **Slot 3** — Plots 0-31 (8 bits per plot: crop type + growth step)
 - **Slot 4** — Inventory (12 crops x 7 bits) + vault state (4 vaults x 42 bits)
-- **Slot 5** — Per-plot watered/dead/drought flags
+- **Slot 5** — Per-plot watered/dead/drought/fertilized flags
 
 ### Contract Methods
 
@@ -249,7 +250,7 @@ All player state is packed into **5 u256 slots** for gas efficiency:
 | `harvestAll()` | Harvest all ready crops into inventory |
 | `plantSeed(plot, crop)` | Plant a single seed |
 | `plantSeeds(bitmap, crop)` | Plant seeds on multiple plots (Plant All) |
-| `sellCrops(crop, amount)` | Sell harvested crops for gold |
+| `sellCrops(crop)` | Sell all harvested crops of a type for gold |
 | `removeDead(plot)` | Clear a dead crop from a plot |
 | `upgradeFarm()` | Upgrade to the next farm level |
 | `buySkillPoint()` | Purchase a skill point |
@@ -257,11 +258,12 @@ All player state is packed into **5 u256 slots** for gas efficiency:
 | `buyGear(slot, tier)` | Purchase gear for a slot |
 | `lockVault(index)` | Lock gold in a vault |
 | `claimVault(index)` | Claim vault + interest |
-| `buyAutoWater()` | Purchase Auto-Water |
-| `buyAutoPlant()` | Purchase Auto-Plant |
+| `buyDroughtResist()` | Purchase Drought Resistance |
+| `buyCompostBin()` | Purchase Compost Bin |
 | `buyYieldBoost()` | Purchase next Yield Boost level |
 | `withdrawGold(amount)` | Convert coins to BGOLD tokens |
 | `depositGold(amount)` | Convert BGOLD tokens to coins |
+| `transferMinting(newGame)` | Transfer BobGold minting rights to a new contract (deployer only) |
 
 ---
 
@@ -285,7 +287,12 @@ crop-bob-opnet/
 │   │   └── BobGold.ts        # OP-20 token contract
 │   ├── abis/                  # Generated ABIs
 │   ├── deployed-addresses.json
-│   └── deploy-all.mjs         # Deployment script
+│   ├── deploy-all.mjs         # Full deployment (BobGold + CropBobGame)
+│   ├── deploy-cropbob-only.mjs # Deploy CropBobGame only (reuses BobGold)
+│   ├── deploy-bobgold-only.mjs # Deploy BobGold only
+│   ├── set-minter.mjs         # Set BobGold minter to CropBobGame
+│   ├── transfer-minting.mjs   # Transfer minting between CropBobGame versions
+│   └── mint-bgold.mjs         # Admin mint BobGold to an address
 ├── frontend/
 │   ├── src/
 │   │   ├── CropBob.tsx        # Game UI (React component)
